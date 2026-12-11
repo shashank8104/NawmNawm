@@ -1,0 +1,7 @@
+# Exclude unused raw animation sources and reference docs from Vercel upload
+public/Animation/baby/
+public/Animation/bb Cr/
+public/Animation/baby crawling/
+public/Animation/*.mp4
+NawmNawm_Foods_MiniPoshan_Strategy_Roadmap.pdf
+NawmNawm_Foods_Website_PRD.md

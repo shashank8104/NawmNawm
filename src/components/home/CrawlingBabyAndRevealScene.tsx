@@ -1,0 +1,370 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { ArrowRight } from "lucide-react";
+import { MiniPoshanPackPlaceholder } from "@/components/brand/MiniPoshanPackPlaceholder";
+import { trackEvent } from "@/lib/analytics";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
+
+gsap.registerPlugin(ScrollTrigger);
+
+const TOTAL_FRAMES = 147;
+
+function getFrameUrl(index: number): string {
+  const frameNumber = String(index + 1).padStart(4, "0");
+  return `/Animation/baby-webp/frame_${frameNumber}.webp`;
+}
+
+export function CrawlingBabyAndRevealScene() {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const veilRef = useRef<HTMLDivElement>(null);
+  const bowlRef = useRef<HTMLDivElement>(null);
+  const packRef = useRef<HTMLDivElement>(null);
+  const revealHeadingRef = useRef<HTMLDivElement>(null);
+
+  const imagesRef = useRef<(HTMLImageElement | null)[]>([]);
+  const currentFrameRef = useRef(0);
+
+  const [isRevealed, setIsRevealed] = useState(false);
+  const reducedMotion = useReducedMotion();
+
+  const babyTrackedRef = useRef(false);
+  const revealTrackedRef = useRef(false);
+
+  // Draw a specific frame onto the canvas with cover-fit & top-11.5% crop
+  // (hides the baked-in top bar in early frames while keeping the baby & meadow crisp)
+  const renderFrame = (index: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    // Find exact frame or nearest loaded frame so scrubbing never flickers
+    let img = imagesRef.current[index];
+    if (!img || !img.complete || img.naturalWidth === 0) {
+      for (let offset = 1; offset < TOTAL_FRAMES; offset++) {
+        const prev = imagesRef.current[index - offset];
+        if (prev && prev.complete && prev.naturalWidth > 0) {
+          img = prev;
+          break;
+        }
+        const next = imagesRef.current[index + offset];
+        if (next && next.complete && next.naturalWidth > 0) {
+          img = next;
+          break;
+        }
+      }
+    }
+    if (!img || !img.complete || img.naturalWidth === 0) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const displayW = canvas.clientWidth;
+    const displayH = canvas.clientHeight;
+    if (displayW === 0 || displayH === 0) return;
+
+    if (
+      canvas.width !== Math.round(displayW * dpr) ||
+      canvas.height !== Math.round(displayH * dpr)
+    ) {
+      canvas.width = Math.round(displayW * dpr);
+      canvas.height = Math.round(displayH * dpr);
+    }
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.clearRect(0, 0, displayW, displayH);
+
+    // Full 16:9 frame (no crop needed on clean bb cr PNGs)
+    const sx = 0;
+    const sy = 0;
+    const sw = img.naturalWidth;
+    const sh = img.naturalHeight;
+
+    // Cover-fit anchored to the bottom so the baby and meadow are never cut off
+    const scale = Math.max(displayW / sw, displayH / sh);
+    const dw = sw * scale;
+    const dh = sh * scale;
+    const dx = (displayW - dw) / 2;
+    const dy = displayH - dh;
+
+    ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+    ctx.restore();
+  };
+
+  useEffect(() => {
+    if (reducedMotion) return;
+
+    let cancelled = false;
+    imagesRef.current = new Array(TOTAL_FRAMES).fill(null);
+
+    // Priority order: frame 0 first, then sparse keyframes (every 8th), then remaining frames
+    const queue: number[] = [0];
+    for (let step = 8; step < TOTAL_FRAMES; step += 8) queue.push(step);
+    for (let i = 1; i < TOTAL_FRAMES; i++) {
+      if (i % 8 !== 0) queue.push(i);
+    }
+
+    let cursor = 0;
+    const CONCURRENCY = 6;
+
+    const loadNext = () => {
+      if (cancelled || cursor >= queue.length) return;
+      const idx = queue[cursor++];
+      const img = new window.Image();
+      img.decoding = "async";
+      img.src = getFrameUrl(idx);
+      img.onload = () => {
+        if (cancelled) return;
+        imagesRef.current[idx] = img;
+        if (idx === currentFrameRef.current) {
+          renderFrame(idx);
+        }
+        loadNext();
+      };
+      img.onerror = () => {
+        if (!cancelled) loadNext();
+      };
+    };
+
+    for (let w = 0; w < CONCURRENCY; w++) {
+      loadNext();
+    }
+
+    const handleResize = () => {
+      renderFrame(currentFrameRef.current);
+    };
+    window.addEventListener("resize", handleResize);
+
+    const ctx = gsap.context(() => {
+      const container = containerRef.current;
+      if (!container) return;
+
+      const frameObj = { frame: 0 };
+
+      const tl = gsap.timeline({
+        scrollTrigger: {
+          trigger: container,
+          start: "top top",
+          end: "+=260%",
+          pin: true,
+          scrub: 0.5,
+          anticipatePin: 1,
+          onEnter: () => {
+            if (!babyTrackedRef.current) {
+              babyTrackedRef.current = true;
+              trackEvent("baby_scene_view");
+            }
+          },
+          onUpdate: (self) => {
+            const p = self.progress;
+            if (p >= 0.72 && !revealTrackedRef.current) {
+              revealTrackedRef.current = true;
+              trackEvent("product_reveal_view");
+            }
+            setIsRevealed(p >= 0.88);
+          },
+        },
+      });
+
+      // Phase 1 (0 -> 0.76): Scrub smoothly through all 199 crawling baby frames
+      tl.to(
+        frameObj,
+        {
+          frame: TOTAL_FRAMES - 1,
+          snap: "frame",
+          duration: 0.76,
+          ease: "none",
+          onUpdate: () => {
+            const idx = Math.min(
+              TOTAL_FRAMES - 1,
+              Math.max(0, Math.round(frameObj.frame))
+            );
+            if (idx !== currentFrameRef.current) {
+              currentFrameRef.current = idx;
+              renderFrame(idx);
+            }
+          },
+        },
+        0
+      );
+
+      // Phase 2 (0.74 -> 1.0): Soft warm veil & MiniPoshan Product Reveal
+      tl.fromTo(
+        veilRef.current,
+        { opacity: 0 },
+        { opacity: 1, duration: 0.22, ease: "power2.out" },
+        0.74
+      );
+
+      tl.fromTo(
+        revealHeadingRef.current,
+        { opacity: 0, y: 20 },
+        { opacity: 1, y: 0, duration: 0.2, ease: "power2.out" },
+        0.76
+      );
+
+      tl.fromTo(
+        bowlRef.current,
+        { opacity: 0, scale: 0.78, y: 40 },
+        { opacity: 1, scale: 1, y: 0, duration: 0.22, ease: "power2.out" },
+        0.78
+      );
+
+      tl.fromTo(
+        packRef.current,
+        { opacity: 0, y: 110, scale: 0.75 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.24, ease: "power3.out" },
+        0.8
+      );
+    }, containerRef);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("resize", handleResize);
+      ctx.revert();
+    };
+  }, [reducedMotion]);
+
+  if (reducedMotion) {
+    return (
+      <section className="relative py-20 bg-ivory overflow-hidden">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 text-center space-y-10">
+          <div className="space-y-3">
+            <p className="font-hand text-2xl text-earth">
+              A little goodness awaits
+            </p>
+            <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-dark-brown">
+              Meet MiniPoshan
+            </h2>
+            <p className="text-base text-earth/85 max-w-xl mx-auto">
+              Thoughtfully inspired by traditional family food practices.
+            </p>
+          </div>
+          <div className="flex flex-col md:flex-row items-center justify-center gap-10">
+            <div className="relative w-72 h-48 rounded-3xl overflow-hidden border-4 border-ivory-light shadow-lg">
+              <Image
+                src="/Animation/baby-webp/frame_0147.webp"
+                alt="Smiling baby in a flower-filled meadow"
+                fill
+                className="object-cover"
+              />
+            </div>
+            <Link
+              href="/miniposhan"
+              onClick={() => trackEvent("product_click", { source: "reduced_motion" })}
+              className="group transition-transform hover:scale-105"
+            >
+              <MiniPoshanPackPlaceholder />
+            </Link>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section
+      ref={containerRef}
+      aria-label="Baby crawling animation and MiniPoshan product reveal"
+      className="relative h-screen min-h-[600px] w-full overflow-hidden bg-ivory pt-18 sm:pt-20"
+    >
+      <h2 className="sr-only">
+        Little Tummies on the Move — Meet MiniPoshan
+      </h2>
+
+      {/* Crisp Editorial Heading over the upper sky */}
+      <div
+        className={`pointer-events-none absolute top-22 sm:top-24 inset-x-0 z-10 text-center px-4 transition-opacity duration-300 ${isRevealed ? "opacity-0" : "opacity-100"
+          }`}
+      >
+        <p className="font-hand text-2xl sm:text-3xl text-earth">
+          Every little step leads to nourishment
+        </p>
+        <h3 className="font-serif text-3xl sm:text-4xl lg:text-5xl font-semibold text-dark-brown mt-0.5">
+          Little Tummies on the Move
+        </h3>
+      </div>
+
+      {/* Full-Screen 189-Frame PNG Canvas Scrubber */}
+      <canvas
+        ref={canvasRef}
+        className="w-full h-full block"
+        style={{ filter: "contrast(1.03) saturate(1.04)" }}
+        aria-hidden="true"
+      />
+
+      {/* Soft Ivory-Sage Reveal Overlay */}
+      <div
+        ref={veilRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-0 bg-gradient-to-b from-ivory/94 via-ivory/90 to-sage/88 backdrop-blur-[2px]"
+      />
+
+      {/* Center-Stage MiniPoshan Reveal */}
+      <div
+        className={`absolute inset-0 z-20 flex flex-col items-center justify-center px-4 pt-16 ${isRevealed ? "pointer-events-auto" : "pointer-events-none"
+          }`}
+      >
+        <div
+          ref={revealHeadingRef}
+          className="opacity-0 text-center max-w-xl mb-6 sm:mb-8"
+        >
+          <p className="font-hand text-2xl sm:text-3xl text-earth">
+            A little goodness awaits
+          </p>
+          <h3 className="font-serif text-3xl sm:text-4xl lg:text-5xl font-semibold text-dark-brown mt-1">
+            Meet MiniPoshan
+          </h3>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-10">
+          {/* Handcrafted Cereal Bowl */}
+          <div
+            ref={bowlRef}
+            className="opacity-0 relative w-32 h-32 sm:w-40 sm:h-40 rounded-full overflow-hidden border-4 border-ivory-light shadow-xl bg-parchment shrink-0"
+          >
+            <Image
+              src="/images/lifestyle/cereal-bowl.jpg"
+              alt="Handcrafted ceramic bowl of warm creamy traditional cereal"
+              fill
+              sizes="160px"
+              className="object-cover"
+            />
+          </div>
+
+          {/* Clickable MiniPoshan Packaging */}
+          <div ref={packRef} className="opacity-0 relative">
+            {isRevealed ? (
+              <Link
+                href="/miniposhan"
+                onClick={() =>
+                  trackEvent("product_click", { source: "homepage_reveal" })
+                }
+                className="group relative flex flex-col items-center focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-earth rounded-[2rem]"
+              >
+                <div className="transition-all duration-500 group-hover:scale-105 group-hover:drop-shadow-[0_28px_48px_rgba(198,155,114,0.45)]">
+                  <MiniPoshanPackPlaceholder variant="compact" />
+                </div>
+                <div className="mt-4 flex items-center justify-center gap-2 rounded-full bg-dark-brown px-6 py-3 text-sm font-medium text-ivory shadow-lg transition-all group-hover:bg-earth">
+                  <span>Meet MiniPoshan</span>
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                </div>
+              </Link>
+            ) : (
+              <div aria-hidden="true">
+                <MiniPoshanPackPlaceholder variant="compact" />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
