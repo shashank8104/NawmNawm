@@ -1,6 +1,5 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -13,11 +12,9 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 
 gsap.registerPlugin(ScrollTrigger);
 
-const TOTAL_FRAMES = 147;
 const DESKTOP_TOTAL_FRAMES = 147;
 const MOBILE_TOTAL_FRAMES = 155;
 
-function getFrameUrl(index: number): string {
 function getDesktopFrameUrl(index: number): string {
   const frameNumber = String(index + 1).padStart(4, "0");
   return `/Animation/baby-webp/frame_${frameNumber}.webp`;
