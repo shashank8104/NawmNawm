@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import gsap from "gsap";
@@ -13,10 +14,31 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 gsap.registerPlugin(ScrollTrigger);
 
 const TOTAL_FRAMES = 147;
+const DESKTOP_TOTAL_FRAMES = 147;
+const MOBILE_TOTAL_FRAMES = 155;
 
 function getFrameUrl(index: number): string {
+function getDesktopFrameUrl(index: number): string {
   const frameNumber = String(index + 1).padStart(4, "0");
   return `/Animation/baby-webp/frame_${frameNumber}.webp`;
+}
+
+function getMobileFrameUrl(index: number): string {
+  const frameNumber = String(index + 1).padStart(4, "0");
+  return `/Animation/mobile-crawl-webp/frame_${frameNumber}.webp`;
+}
+
+const MOBILE_QUERY = "(max-width: 767px)";
+function subscribeMobile(cb: () => void) {
+  const mq = window.matchMedia(MOBILE_QUERY);
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+}
+function getMobileSnapshot() {
+  return window.matchMedia(MOBILE_QUERY).matches;
+}
+function getMobileServerSnapshot() {
+  return false;
 }
 
 export function CrawlingBabyAndRevealScene() {
@@ -32,22 +54,33 @@ export function CrawlingBabyAndRevealScene() {
 
   const [isRevealed, setIsRevealed] = useState(false);
   const reducedMotion = useReducedMotion();
+  const isMobile = useSyncExternalStore(
+    subscribeMobile,
+    getMobileSnapshot,
+    getMobileServerSnapshot
+  );
+
+  const totalFrames = isMobile ? MOBILE_TOTAL_FRAMES : DESKTOP_TOTAL_FRAMES;
 
   const babyTrackedRef = useRef(false);
   const revealTrackedRef = useRef(false);
 
   // Draw a specific frame onto the canvas with cover-fit & top-11.5% crop
   // (hides the baked-in top bar in early frames while keeping the baby & meadow crisp)
+  // Draw a specific frame onto the canvas with cover-fit
   const renderFrame = (index: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const frameCount = imagesRef.current.length || totalFrames;
+
     // Find exact frame or nearest loaded frame so scrubbing never flickers
     let img = imagesRef.current[index];
     if (!img || !img.complete || img.naturalWidth === 0) {
       for (let offset = 1; offset < TOTAL_FRAMES; offset++) {
+      for (let offset = 1; offset < frameCount; offset++) {
         const prev = imagesRef.current[index - offset];
         if (prev && prev.complete && prev.naturalWidth > 0) {
           img = prev;
@@ -88,11 +121,14 @@ export function CrawlingBabyAndRevealScene() {
     const sh = img.naturalHeight;
 
     // Cover-fit anchored to the bottom so the baby and meadow are never cut off
+    // Cover-fit: anchor bottom on desktop so baby/meadow aren't cropped;
+    // center vertically on mobile for portrait video framing
     const scale = Math.max(displayW / sw, displayH / sh);
     const dw = sw * scale;
     const dh = sh * scale;
     const dx = (displayW - dw) / 2;
     const dy = displayH - dh;
+    const dy = displayW < 768 ? (displayH - dh) / 2 : displayH - dh;
 
     ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
     ctx.restore();
@@ -101,13 +137,20 @@ export function CrawlingBabyAndRevealScene() {
   useEffect(() => {
     if (reducedMotion) return;
 
+    const activeTotal = isMobile ? MOBILE_TOTAL_FRAMES : DESKTOP_TOTAL_FRAMES;
+    const getUrl = isMobile ? getMobileFrameUrl : getDesktopFrameUrl;
+
     let cancelled = false;
     imagesRef.current = new Array(TOTAL_FRAMES).fill(null);
+    currentFrameRef.current = 0;
+    imagesRef.current = new Array(activeTotal).fill(null);
 
     // Priority order: frame 0 first, then sparse keyframes (every 8th), then remaining frames
     const queue: number[] = [0];
     for (let step = 8; step < TOTAL_FRAMES; step += 8) queue.push(step);
     for (let i = 1; i < TOTAL_FRAMES; i++) {
+    for (let step = 8; step < activeTotal; step += 8) queue.push(step);
+    for (let i = 1; i < activeTotal; i++) {
       if (i % 8 !== 0) queue.push(i);
     }
 
@@ -120,6 +163,7 @@ export function CrawlingBabyAndRevealScene() {
       const img = new window.Image();
       img.decoding = "async";
       img.src = getFrameUrl(idx);
+      img.src = getUrl(idx);
       img.onload = () => {
         if (cancelled) return;
         imagesRef.current[idx] = img;
@@ -174,16 +218,19 @@ export function CrawlingBabyAndRevealScene() {
       });
 
       // Phase 1 (0 -> 0.76): Scrub smoothly through all 199 crawling baby frames
+      // Phase 1 (0 -> 0.76): Scrub smoothly through crawling baby frames
       tl.to(
         frameObj,
         {
           frame: TOTAL_FRAMES - 1,
+          frame: activeTotal - 1,
           snap: "frame",
           duration: 0.76,
           ease: "none",
           onUpdate: () => {
             const idx = Math.min(
               TOTAL_FRAMES - 1,
+              activeTotal - 1,
               Math.max(0, Math.round(frameObj.frame))
             );
             if (idx !== currentFrameRef.current) {
@@ -231,6 +278,7 @@ export function CrawlingBabyAndRevealScene() {
       ctx.revert();
     };
   }, [reducedMotion]);
+  }, [reducedMotion, isMobile]);
 
   if (reducedMotion) {
     return (
@@ -251,6 +299,11 @@ export function CrawlingBabyAndRevealScene() {
             <div className="relative w-72 h-48 rounded-3xl overflow-hidden border-4 border-ivory-light shadow-lg">
               <Image
                 src="/Animation/baby-webp/frame_0147.webp"
+                src={
+                  isMobile
+                    ? "/Animation/mobile-crawl-webp/frame_0155.webp"
+                    : "/Animation/baby-webp/frame_0147.webp"
+                }
                 alt="Smiling baby in a flower-filled meadow"
                 fill
                 className="object-cover"
