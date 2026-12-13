@@ -54,6 +54,8 @@ export function CrawlingBabyAndRevealScene() {
 
   const imagesRef = useRef<(HTMLImageElement | null)[]>([]);
   const currentFrameRef = useRef(0);
+  const floatFrameRef = useRef(0);
+  const targetFrameRef = useRef(0);
 
   const [isRevealed, setIsRevealed] = useState(false);
   const reducedMotion = useReducedMotion();
@@ -69,31 +71,35 @@ export function CrawlingBabyAndRevealScene() {
   const revealTrackedRef = useRef(false);
 
   const renderFrame = useCallback(
-    (index: number) => {
+    (floatIndex: number) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
       const frameCount = imagesRef.current.length || totalFrames;
+      const baseIndex = Math.min(
+        frameCount - 1,
+        Math.max(0, Math.floor(floatIndex))
+      );
+      const nextIndex = Math.min(frameCount - 1, baseIndex + 1);
+      const frac = Math.min(1, Math.max(0, floatIndex - baseIndex));
 
-      // Find exact frame or nearest loaded frame so scrubbing never flickers
-      let img = imagesRef.current[index];
-      if (!img || !img.complete || img.naturalWidth === 0) {
+      const findLoaded = (idx: number): HTMLImageElement | null => {
+        const direct = imagesRef.current[idx];
+        if (direct && direct.complete && direct.naturalWidth > 0) return direct;
         for (let offset = 1; offset < frameCount; offset++) {
-          const prev = imagesRef.current[index - offset];
-          if (prev && prev.complete && prev.naturalWidth > 0) {
-            img = prev;
-            break;
-          }
-          const next = imagesRef.current[index + offset];
-          if (next && next.complete && next.naturalWidth > 0) {
-            img = next;
-            break;
-          }
+          const prev = imagesRef.current[idx - offset];
+          if (prev && prev.complete && prev.naturalWidth > 0) return prev;
+          const next = imagesRef.current[idx + offset];
+          if (next && next.complete && next.naturalWidth > 0) return next;
         }
-      }
-      if (!img || !img.complete || img.naturalWidth === 0) return;
+        return null;
+      };
+
+      const img = findLoaded(baseIndex);
+      if (!img) return;
+      const nextImg = nextIndex !== baseIndex ? findLoaded(nextIndex) : null;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const displayW = canvas.clientWidth;
@@ -125,7 +131,15 @@ export function CrawlingBabyAndRevealScene() {
       const dx = (displayW - dw) / 2;
       const dy = displayW < 768 ? (displayH - dh) / 2 : displayH - dh;
 
+      ctx.globalAlpha = 1;
       ctx.drawImage(img, 0, 0, sw, sh, dx, dy, dw, dh);
+
+      // Sub-frame cross-dissolve so slow gliding never looks stepped or choppy
+      if (nextImg && nextImg !== img && frac > 0.01) {
+        ctx.globalAlpha = frac;
+        ctx.drawImage(nextImg, 0, 0, nextImg.naturalWidth, nextImg.naturalHeight, dx, dy, dw, dh);
+      }
+
       ctx.restore();
     },
     [totalFrames]
@@ -139,6 +153,8 @@ export function CrawlingBabyAndRevealScene() {
 
     let cancelled = false;
     currentFrameRef.current = 0;
+    floatFrameRef.current = 0;
+    targetFrameRef.current = 0;
     imagesRef.current = new Array(activeTotal).fill(null);
 
     // Priority order: frame 0 first, then sparse keyframes (every 8th), then remaining frames
@@ -160,8 +176,8 @@ export function CrawlingBabyAndRevealScene() {
       img.onload = () => {
         if (cancelled) return;
         imagesRef.current[idx] = img;
-        if (idx === currentFrameRef.current) {
-          renderFrame(idx);
+        if (Math.round(floatFrameRef.current) === idx) {
+          renderFrame(floatFrameRef.current);
         }
         loadNext();
       };
@@ -174,8 +190,22 @@ export function CrawlingBabyAndRevealScene() {
       loadNext();
     }
 
+    // Smooth inertia loop: keeps gliding gently to a natural stop after scrolling pauses
+    let rafId = 0;
+    const tick = () => {
+      if (cancelled) return;
+      const diff = targetFrameRef.current - floatFrameRef.current;
+      if (Math.abs(diff) > 0.008) {
+        floatFrameRef.current += diff * 0.08;
+        currentFrameRef.current = Math.round(floatFrameRef.current);
+        renderFrame(floatFrameRef.current);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+
     const handleResize = () => {
-      renderFrame(currentFrameRef.current);
+      renderFrame(floatFrameRef.current);
     };
     window.addEventListener("resize", handleResize);
 
@@ -183,15 +213,13 @@ export function CrawlingBabyAndRevealScene() {
       const container = containerRef.current;
       if (!container) return;
 
-      const frameObj = { frame: 0 };
-
       const tl = gsap.timeline({
         scrollTrigger: {
           trigger: container,
           start: "top top",
           end: "+=260%",
           pin: true,
-          scrub: 0.5,
+          scrub: 1.6,
           anticipatePin: 1,
           onEnter: () => {
             if (!babyTrackedRef.current) {
@@ -201,6 +229,9 @@ export function CrawlingBabyAndRevealScene() {
           },
           onUpdate: (self) => {
             const p = self.progress;
+            const crawlProgress = Math.min(1, p / 0.76);
+            targetFrameRef.current = crawlProgress * (activeTotal - 1);
+
             if (p >= 0.72 && !revealTrackedRef.current) {
               revealTrackedRef.current = true;
               trackEvent("product_reveal_view");
@@ -210,27 +241,8 @@ export function CrawlingBabyAndRevealScene() {
         },
       });
 
-      // Phase 1 (0 -> 0.76): Scrub smoothly through crawling baby frames
-      tl.to(
-        frameObj,
-        {
-          frame: activeTotal - 1,
-          snap: "frame",
-          duration: 0.76,
-          ease: "none",
-          onUpdate: () => {
-            const idx = Math.min(
-              activeTotal - 1,
-              Math.max(0, Math.round(frameObj.frame))
-            );
-            if (idx !== currentFrameRef.current) {
-              currentFrameRef.current = idx;
-              renderFrame(idx);
-            }
-          },
-        },
-        0
-      );
+      // Keep timeline progress spanning 0 -> 1 smoothly
+      tl.to({}, { duration: 0.76 }, 0);
 
       // Phase 2 (0.74 -> 1.0): Soft warm veil & MiniPoshan Product Reveal
       tl.fromTo(
@@ -264,6 +276,7 @@ export function CrawlingBabyAndRevealScene() {
 
     return () => {
       cancelled = true;
+      cancelAnimationFrame(rafId);
       window.removeEventListener("resize", handleResize);
       ctx.revert();
     };

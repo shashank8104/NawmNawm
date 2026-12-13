@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Image from "next/image";
 import Link from "next/link";
 import gsap from "gsap";
@@ -11,111 +17,179 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 
 gsap.registerPlugin(ScrollTrigger);
 
-const TOTAL_FRAMES = 240;
+const DESKTOP_TOTAL_FRAMES = 240;
+const MOBILE_TOTAL_FRAMES = 148;
 
-function getFrameUrl(index: number): string {
+function getDesktopFrameUrl(index: number): string {
   const frameNumber = String(index + 1).padStart(4, "0");
   return `/Animation/cart-webp/frame_${frameNumber}.webp`;
+}
+
+function getMobileFrameUrl(index: number): string {
+  const frameNumber = String(index + 1).padStart(4, "0");
+  return `/Animation/mobile-cart-webp/frame_${frameNumber}.webp`;
+}
+
+const MOBILE_QUERY = "(max-width: 767px)";
+function subscribeMobile(cb: () => void) {
+  const mq = window.matchMedia(MOBILE_QUERY);
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+}
+function getMobileSnapshot() {
+  return window.matchMedia(MOBILE_QUERY).matches;
+}
+function getMobileServerSnapshot() {
+  return false;
 }
 
 export function RopePullFutureSection() {
   const sectionRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cartOverlayRef = useRef<HTMLDivElement>(null);
+  const mobileBoard1Ref = useRef<HTMLButtonElement>(null);
+  const mobileBoard2Ref = useRef<HTMLButtonElement>(null);
+  const mobileBoard3Ref = useRef<HTMLButtonElement>(null);
 
   const imagesRef = useRef<(HTMLImageElement | null)[]>([]);
   const currentFrameRef = useRef(0);
+  const floatFrameRef = useRef(0);
+  const targetFrameRef = useRef(0);
 
   const [cardsReady, setCardsReady] = useState(false);
   const [selectedCategory, setSelectedCategory] =
     useState<FutureCategory | null>(null);
   const reducedMotion = useReducedMotion();
+  const isMobile = useSyncExternalStore(
+    subscribeMobile,
+    getMobileSnapshot,
+    getMobileServerSnapshot
+  );
 
-  const renderFrame = (index: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+  const totalFrames = isMobile ? MOBILE_TOTAL_FRAMES : DESKTOP_TOTAL_FRAMES;
 
-    let img = imagesRef.current[index];
-    if (!img || !img.complete || img.naturalWidth === 0) {
-      for (let offset = 1; offset < TOTAL_FRAMES; offset++) {
-        const prev = imagesRef.current[index - offset];
-        if (prev && prev.complete && prev.naturalWidth > 0) {
-          img = prev;
-          break;
+  const renderFrame = useCallback(
+    (floatIndex: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const frameCount = imagesRef.current.length || totalFrames;
+      const baseIndex = Math.min(
+        frameCount - 1,
+        Math.max(0, Math.floor(floatIndex))
+      );
+      const nextIndex = Math.min(frameCount - 1, baseIndex + 1);
+      const frac = Math.min(1, Math.max(0, floatIndex - baseIndex));
+
+      const findLoaded = (idx: number): HTMLImageElement | null => {
+        const direct = imagesRef.current[idx];
+        if (direct && direct.complete && direct.naturalWidth > 0) return direct;
+        for (let offset = 1; offset < frameCount; offset++) {
+          const prev = imagesRef.current[idx - offset];
+          if (prev && prev.complete && prev.naturalWidth > 0) return prev;
+          const next = imagesRef.current[idx + offset];
+          if (next && next.complete && next.naturalWidth > 0) return next;
         }
-        const next = imagesRef.current[index + offset];
-        if (next && next.complete && next.naturalWidth > 0) {
-          img = next;
-          break;
-        }
+        return null;
+      };
+
+      const img = findLoaded(baseIndex);
+      if (!img) return;
+      const nextImg = nextIndex !== baseIndex ? findLoaded(nextIndex) : null;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const displayW = canvas.clientWidth;
+      const displayH = canvas.clientHeight;
+      if (displayW === 0 || displayH === 0) return;
+
+      if (
+        canvas.width !== Math.round(displayW * dpr) ||
+        canvas.height !== Math.round(displayH * dpr)
+      ) {
+        canvas.width = Math.round(displayW * dpr);
+        canvas.height = Math.round(displayH * dpr);
       }
-    }
-    if (!img || !img.complete || img.naturalWidth === 0) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const displayW = canvas.clientWidth;
-    const displayH = canvas.clientHeight;
-    if (displayW === 0 || displayH === 0) return;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.clearRect(0, 0, displayW, displayH);
 
-    if (
-      canvas.width !== Math.round(displayW * dpr) ||
-      canvas.height !== Math.round(displayH * dpr)
-    ) {
-      canvas.width = Math.round(displayW * dpr);
-      canvas.height = Math.round(displayH * dpr);
-    }
+      const sw = img.naturalWidth;
+      const sh = img.naturalHeight;
 
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.clearRect(0, 0, displayW, displayH);
+      const scale = Math.max(displayW / sw, displayH / sh);
+      const dw = sw * scale;
+      const dh = sh * scale;
+      const dx = (displayW - dw) / 2;
+      const dy = displayW < 768 ? (displayH - dh) / 2 : displayH - dh * 0.92;
 
-    const sw = img.naturalWidth;
-    const sh = img.naturalHeight;
+      ctx.globalAlpha = 1;
+      ctx.drawImage(img, 0, 0, sw, sh, dx, dy, dw, dh);
 
-    // Cover-fit shifted slightly down so the cart cards sit comfortably in view
-    const scale = Math.max(displayW / sw, displayH / sh);
-    const dw = sw * scale;
-    const dh = sh * scale;
-    const dx = (displayW - dw) / 2;
-    const dy = displayH - dh * 0.92;
-
-    ctx.drawImage(img, 0, 0, sw, sh, dx, dy, dw, dh);
-    ctx.restore();
-
-    // Keep the 3 real button cards aligned pixel-for-pixel over the wooden cart
-    if (cartOverlayRef.current) {
-      const overlayLeft = dx + dw * 0.415;
-      const overlayTop = dy + dh * 0.238;
-      const overlayWidth = dw * 0.445;
-      const overlayHeight = dh * 0.235;
-
-      if (displayW >= 768) {
-        cartOverlayRef.current.style.left = `${overlayLeft}px`;
-        cartOverlayRef.current.style.top = `${overlayTop}px`;
-        cartOverlayRef.current.style.width = `${overlayWidth}px`;
-        cartOverlayRef.current.style.height = `${overlayHeight}px`;
-      } else {
-        cartOverlayRef.current.style.left = "";
-        cartOverlayRef.current.style.top = "";
-        cartOverlayRef.current.style.width = "";
-        cartOverlayRef.current.style.height = "";
+      // Sub-frame cross-dissolve for silky-smooth gliding motion
+      if (nextImg && nextImg !== img && frac > 0.01) {
+        ctx.globalAlpha = frac;
+        ctx.drawImage(nextImg, 0, 0, nextImg.naturalWidth, nextImg.naturalHeight, dx, dy, dw, dh);
       }
-    }
-  };
+
+      ctx.restore();
+
+      // Desktop: align 3 side-by-side buttons pixel-for-pixel over the wooden cart
+      if (displayW >= 768 && cartOverlayRef.current) {
+        cartOverlayRef.current.style.left = `${dx + dw * 0.415}px`;
+        cartOverlayRef.current.style.top = `${dy + dh * 0.238}px`;
+        cartOverlayRef.current.style.width = `${dw * 0.445}px`;
+        cartOverlayRef.current.style.height = `${dh * 0.235}px`;
+      }
+
+      // Mobile: align 3 interactive buttons directly inside the 3 blank white boards
+      if (displayW < 768) {
+        const positionBoard = (
+          el: HTMLButtonElement | null,
+          leftPct: number,
+          topPct: number,
+          widthPct: number,
+          heightPct: number,
+          rotateDeg: number
+        ) => {
+          if (!el) return;
+          el.style.left = `${dx + dw * leftPct}px`;
+          el.style.top = `${dy + dh * topPct}px`;
+          el.style.width = `${dw * widthPct}px`;
+          el.style.height = `${dh * heightPct}px`;
+          el.style.transform = `rotate(${rotateDeg}deg)`;
+        };
+
+        // Board 1: front-left tilted signboard (Children's Food)
+        positionBoard(mobileBoard1Ref.current, 0.44, 0.325, 0.295, 0.185, -18);
+        // Board 2: front-right tilted signboard (Age-Appropriate Snacks)
+        positionBoard(mobileBoard2Ref.current, 0.725, 0.325, 0.265, 0.175, 10);
+        // Board 3: upper center signboard (Family Nutrition Products)
+        positionBoard(mobileBoard3Ref.current, 0.565, 0.23, 0.275, 0.095, 0);
+      }
+    },
+    [totalFrames]
+  );
 
   useEffect(() => {
     if (reducedMotion) return;
 
+    const activeTotal = isMobile ? MOBILE_TOTAL_FRAMES : DESKTOP_TOTAL_FRAMES;
+    const getUrl = isMobile ? getMobileFrameUrl : getDesktopFrameUrl;
+
     let cancelled = false;
-    imagesRef.current = new Array(TOTAL_FRAMES).fill(null);
+    currentFrameRef.current = 0;
+    floatFrameRef.current = 0;
+    targetFrameRef.current = 0;
+    imagesRef.current = new Array(activeTotal).fill(null);
 
     const queue: number[] = [0];
-    for (let step = 8; step < TOTAL_FRAMES; step += 8) queue.push(step);
-    for (let i = 1; i < TOTAL_FRAMES; i++) {
+    for (let step = 8; step < activeTotal; step += 8) queue.push(step);
+    for (let i = 1; i < activeTotal; i++) {
       if (i % 8 !== 0) queue.push(i);
     }
 
@@ -127,12 +201,12 @@ export function RopePullFutureSection() {
       const idx = queue[cursor++];
       const img = new window.Image();
       img.decoding = "async";
-      img.src = getFrameUrl(idx);
+      img.src = getUrl(idx);
       img.onload = () => {
         if (cancelled) return;
         imagesRef.current[idx] = img;
-        if (idx === currentFrameRef.current) {
-          renderFrame(idx);
+        if (Math.round(floatFrameRef.current) === idx) {
+          renderFrame(floatFrameRef.current);
         }
         loadNext();
       };
@@ -145,8 +219,22 @@ export function RopePullFutureSection() {
       loadNext();
     }
 
+    // Smooth inertia loop: keeps gliding gently to a natural stop after scrolling pauses
+    let rafId = 0;
+    const tick = () => {
+      if (cancelled) return;
+      const diff = targetFrameRef.current - floatFrameRef.current;
+      if (Math.abs(diff) > 0.008) {
+        floatFrameRef.current += diff * 0.08;
+        currentFrameRef.current = Math.round(floatFrameRef.current);
+        renderFrame(floatFrameRef.current);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+
     const handleResize = () => {
-      renderFrame(currentFrameRef.current);
+      renderFrame(floatFrameRef.current);
     };
     window.addEventListener("resize", handleResize);
 
@@ -154,54 +242,34 @@ export function RopePullFutureSection() {
       const container = sectionRef.current;
       if (!container) return;
 
-      const frameObj = { frame: 0 };
-
       const tl = gsap.timeline({
         scrollTrigger: {
           trigger: container,
           start: "top top",
           end: "+=240%",
           pin: true,
-          scrub: 0.5,
+          scrub: 1.6,
           anticipatePin: 1,
           onUpdate: (self) => {
-            setCardsReady(self.progress >= 0.72);
+            const p = self.progress;
+            const pullProgress = Math.min(1, p / 0.88);
+            targetFrameRef.current = pullProgress * (activeTotal - 1);
+            setCardsReady(p >= 0.72);
           },
         },
       });
 
-      // Scrub smoothly through all 240 cart-pull WebP frames
-      tl.to(
-        frameObj,
-        {
-          frame: TOTAL_FRAMES - 1,
-          snap: "frame",
-          duration: 0.88,
-          ease: "none",
-          onUpdate: () => {
-            const idx = Math.min(
-              TOTAL_FRAMES - 1,
-              Math.max(0, Math.round(frameObj.frame))
-            );
-            if (idx !== currentFrameRef.current) {
-              currentFrameRef.current = idx;
-              renderFrame(idx);
-            }
-          },
-        },
-        0
-      );
-
-      // Hold the final frame briefly before unpinning to the next section
-      tl.to({}, { duration: 0.12 }, 0.88);
+      // Keep timeline progress spanning 0 -> 1 smoothly
+      tl.to({}, { duration: 1 }, 0);
     }, sectionRef);
 
     return () => {
       cancelled = true;
+      cancelAnimationFrame(rafId);
       window.removeEventListener("resize", handleResize);
       ctx.revert();
     };
-  }, [reducedMotion]);
+  }, [reducedMotion, isMobile, renderFrame]);
 
   if (reducedMotion) {
     return (
@@ -222,7 +290,11 @@ export function RopePullFutureSection() {
 
           <div className="relative w-full aspect-video rounded-3xl overflow-hidden border-4 border-ivory-light shadow-lg">
             <Image
-              src="/Animation/cart-webp/frame_0240.webp"
+              src={
+                isMobile
+                  ? "/Animation/mobile-cart-webp/frame_0148.webp"
+                  : "/Animation/cart-webp/frame_0240.webp"
+              }
               alt="Baby pulling wooden cart with future product possibilities"
               fill
               className="object-cover"
@@ -263,34 +335,34 @@ export function RopePullFutureSection() {
       {/* Shared relative stage so canvas coordinates & card overlay match 1:1 */}
       <div className="relative w-full h-full">
         {/* Top-Left Editorial Heading (stays clear of the cart cards on the right) */}
-        <div className="pointer-events-none absolute top-4 sm:top-6 left-4 sm:left-10 z-10 max-w-md">
-          <div className="inline-block rounded-2xl bg-ivory/85 backdrop-blur-xs px-5 py-3 shadow-sm border border-sand/30">
+        <div className="pointer-events-none absolute top-4 sm:top-6 left-4 sm:left-10 z-10 max-w-xs sm:max-w-md">
+          <div className="inline-block rounded-2xl bg-ivory/85 backdrop-blur-xs px-4 sm:px-5 py-2.5 sm:py-3 shadow-sm border border-sand/30">
             <p className="font-hand text-lg sm:text-2xl text-earth leading-none">
               Growing with your family
             </p>
-            <h2 className="font-serif text-xl sm:text-3xl font-semibold text-dark-brown mt-1 leading-tight">
+            <h2 className="font-serif text-lg sm:text-3xl font-semibold text-dark-brown mt-1 leading-tight">
               Little Steps. A World of Possibilities.
             </h2>
           </div>
         </div>
 
-        {/* Full-Screen 240-Frame WebP Canvas Scrubber */}
+        {/* Full-Screen WebP Canvas Scrubber (mobile portrait / desktop landscape) */}
         <canvas
           ref={canvasRef}
           className="w-full h-full block"
           aria-hidden="true"
         />
 
-        {/* Real Interactive Button Cards overlaid directly onto the wooden cart */}
+        {/* Desktop Interactive Button Cards aligned directly onto the wooden cart */}
         <div
           ref={cartOverlayRef}
-          className={`z-20 transition-all duration-500 ${
+          className={`hidden md:block z-20 transition-all duration-500 ${
             cardsReady
               ? "opacity-100 translate-y-0 pointer-events-auto"
               : "opacity-0 translate-y-4 pointer-events-none"
-          } absolute inset-x-4 bottom-6 md:inset-x-auto md:bottom-auto`}
+          } absolute`}
         >
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 h-full items-stretch">
+          <div className="grid grid-cols-3 gap-2.5 h-full items-stretch">
             {FUTURE_PRODUCT_CATEGORIES.map((cat) => (
               <button
                 key={cat.id}
@@ -299,7 +371,7 @@ export function RopePullFutureSection() {
                 className="group text-left rounded-xl bg-ivory-light/98 backdrop-blur-xs border border-sand/60 p-3 sm:p-3.5 shadow-[0_10px_24px_-6px_rgba(73,55,43,0.28)] transition-all duration-200 hover:-translate-y-1.5 hover:bg-white hover:border-earth hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-earth flex flex-col justify-between cursor-pointer overflow-hidden"
               >
                 <div>
-                  <span className="inline-block rounded-full bg-sage/85 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-dark-brown mb-1.5">
+                  <span className="inline-block rounded-full bg-sage/85 px-2 py-0.5 text-[9px] sm:text-[10px] font-semibold uppercase tracking-wider text-dark-brown mb-1.5">
                     Coming in the future
                   </span>
                   <h3 className="font-serif text-sm sm:text-[15px] font-semibold text-dark-brown leading-snug group-hover:text-earth transition-colors">
@@ -315,6 +387,61 @@ export function RopePullFutureSection() {
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Mobile Interactive Button Cards placed directly over the 3 white signboards */}
+        <div
+          className={`md:hidden z-20 transition-opacity duration-500 ${
+            cardsReady
+              ? "opacity-100 pointer-events-auto"
+              : "opacity-0 pointer-events-none"
+          }`}
+        >
+          <button
+            ref={mobileBoard1Ref}
+            type="button"
+            onClick={() => setSelectedCategory(FUTURE_PRODUCT_CATEGORIES[0])}
+            className="absolute flex flex-col items-center justify-center text-center px-2 py-1 bg-transparent text-dark-brown active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-earth rounded-sm"
+          >
+            <span className="inline-block rounded-full bg-sage/85 px-1.5 py-0.5 text-[7px] font-semibold uppercase tracking-wider text-dark-brown mb-1">
+              Future
+            </span>
+            <span className="font-serif text-[12px] font-semibold leading-tight">
+              {FUTURE_PRODUCT_CATEGORIES[0].title}
+            </span>
+            <span className="text-[9px] text-earth mt-1 font-medium">
+              Tap &rarr;
+            </span>
+          </button>
+
+          <button
+            ref={mobileBoard2Ref}
+            type="button"
+            onClick={() => setSelectedCategory(FUTURE_PRODUCT_CATEGORIES[1])}
+            className="absolute flex flex-col items-center justify-center text-center px-2 py-1 bg-transparent text-dark-brown active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-earth rounded-sm"
+          >
+            <span className="inline-block rounded-full bg-sage/85 px-1.5 py-0.5 text-[7px] font-semibold uppercase tracking-wider text-dark-brown mb-1">
+              Future
+            </span>
+            <span className="font-serif text-[11px] font-semibold leading-tight">
+              {FUTURE_PRODUCT_CATEGORIES[1].title}
+            </span>
+            <span className="text-[9px] text-earth mt-1 font-medium">
+              Tap &rarr;
+            </span>
+          </button>
+
+          <button
+            ref={mobileBoard3Ref}
+            type="button"
+            onClick={() => setSelectedCategory(FUTURE_PRODUCT_CATEGORIES[2])}
+            className="absolute flex flex-col items-center justify-center text-center px-1.5 py-0.5 bg-transparent text-dark-brown active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-earth rounded-sm"
+          >
+            <span className="font-serif text-[10px] font-semibold leading-tight">
+              {FUTURE_PRODUCT_CATEGORIES[2].title}
+            </span>
+            <span className="text-[8px] text-earth font-medium">Tap &rarr;</span>
+          </button>
         </div>
       </div>
 
