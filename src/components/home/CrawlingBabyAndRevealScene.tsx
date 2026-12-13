@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Image from "next/image";
 import Link from "next/link";
 import gsap from "gsap";
@@ -62,74 +68,68 @@ export function CrawlingBabyAndRevealScene() {
   const babyTrackedRef = useRef(false);
   const revealTrackedRef = useRef(false);
 
-  // Draw a specific frame onto the canvas with cover-fit & top-11.5% crop
-  // (hides the baked-in top bar in early frames while keeping the baby & meadow crisp)
-  // Draw a specific frame onto the canvas with cover-fit
-  const renderFrame = (index: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+  const renderFrame = useCallback(
+    (index: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
 
-    const frameCount = imagesRef.current.length || totalFrames;
+      const frameCount = imagesRef.current.length || totalFrames;
 
-    // Find exact frame or nearest loaded frame so scrubbing never flickers
-    let img = imagesRef.current[index];
-    if (!img || !img.complete || img.naturalWidth === 0) {
-      for (let offset = 1; offset < TOTAL_FRAMES; offset++) {
-      for (let offset = 1; offset < frameCount; offset++) {
-        const prev = imagesRef.current[index - offset];
-        if (prev && prev.complete && prev.naturalWidth > 0) {
-          img = prev;
-          break;
-        }
-        const next = imagesRef.current[index + offset];
-        if (next && next.complete && next.naturalWidth > 0) {
-          img = next;
-          break;
+      // Find exact frame or nearest loaded frame so scrubbing never flickers
+      let img = imagesRef.current[index];
+      if (!img || !img.complete || img.naturalWidth === 0) {
+        for (let offset = 1; offset < frameCount; offset++) {
+          const prev = imagesRef.current[index - offset];
+          if (prev && prev.complete && prev.naturalWidth > 0) {
+            img = prev;
+            break;
+          }
+          const next = imagesRef.current[index + offset];
+          if (next && next.complete && next.naturalWidth > 0) {
+            img = next;
+            break;
+          }
         }
       }
-    }
-    if (!img || !img.complete || img.naturalWidth === 0) return;
+      if (!img || !img.complete || img.naturalWidth === 0) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const displayW = canvas.clientWidth;
-    const displayH = canvas.clientHeight;
-    if (displayW === 0 || displayH === 0) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const displayW = canvas.clientWidth;
+      const displayH = canvas.clientHeight;
+      if (displayW === 0 || displayH === 0) return;
 
-    if (
-      canvas.width !== Math.round(displayW * dpr) ||
-      canvas.height !== Math.round(displayH * dpr)
-    ) {
-      canvas.width = Math.round(displayW * dpr);
-      canvas.height = Math.round(displayH * dpr);
-    }
+      if (
+        canvas.width !== Math.round(displayW * dpr) ||
+        canvas.height !== Math.round(displayH * dpr)
+      ) {
+        canvas.width = Math.round(displayW * dpr);
+        canvas.height = Math.round(displayH * dpr);
+      }
 
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.clearRect(0, 0, displayW, displayH);
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.clearRect(0, 0, displayW, displayH);
 
-    // Full 16:9 frame (no crop needed on clean bb cr PNGs)
-    const sx = 0;
-    const sy = 0;
-    const sw = img.naturalWidth;
-    const sh = img.naturalHeight;
+      const sw = img.naturalWidth;
+      const sh = img.naturalHeight;
 
-    // Cover-fit anchored to the bottom so the baby and meadow are never cut off
-    // Cover-fit: anchor bottom on desktop so baby/meadow aren't cropped;
-    // center vertically on mobile for portrait video framing
-    const scale = Math.max(displayW / sw, displayH / sh);
-    const dw = sw * scale;
-    const dh = sh * scale;
-    const dx = (displayW - dw) / 2;
-    const dy = displayH - dh;
-    const dy = displayW < 768 ? (displayH - dh) / 2 : displayH - dh;
+      // Cover-fit: anchor bottom on desktop so baby/meadow aren't cropped;
+      // center vertically on mobile for portrait video framing
+      const scale = Math.max(displayW / sw, displayH / sh);
+      const dw = sw * scale;
+      const dh = sh * scale;
+      const dx = (displayW - dw) / 2;
+      const dy = displayW < 768 ? (displayH - dh) / 2 : displayH - dh;
 
-    ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
-    ctx.restore();
-  };
+      ctx.drawImage(img, 0, 0, sw, sh, dx, dy, dw, dh);
+      ctx.restore();
+    },
+    [totalFrames]
+  );
 
   useEffect(() => {
     if (reducedMotion) return;
@@ -138,14 +138,11 @@ export function CrawlingBabyAndRevealScene() {
     const getUrl = isMobile ? getMobileFrameUrl : getDesktopFrameUrl;
 
     let cancelled = false;
-    imagesRef.current = new Array(TOTAL_FRAMES).fill(null);
     currentFrameRef.current = 0;
     imagesRef.current = new Array(activeTotal).fill(null);
 
     // Priority order: frame 0 first, then sparse keyframes (every 8th), then remaining frames
     const queue: number[] = [0];
-    for (let step = 8; step < TOTAL_FRAMES; step += 8) queue.push(step);
-    for (let i = 1; i < TOTAL_FRAMES; i++) {
     for (let step = 8; step < activeTotal; step += 8) queue.push(step);
     for (let i = 1; i < activeTotal; i++) {
       if (i % 8 !== 0) queue.push(i);
@@ -159,7 +156,6 @@ export function CrawlingBabyAndRevealScene() {
       const idx = queue[cursor++];
       const img = new window.Image();
       img.decoding = "async";
-      img.src = getFrameUrl(idx);
       img.src = getUrl(idx);
       img.onload = () => {
         if (cancelled) return;
@@ -214,19 +210,16 @@ export function CrawlingBabyAndRevealScene() {
         },
       });
 
-      // Phase 1 (0 -> 0.76): Scrub smoothly through all 199 crawling baby frames
       // Phase 1 (0 -> 0.76): Scrub smoothly through crawling baby frames
       tl.to(
         frameObj,
         {
-          frame: TOTAL_FRAMES - 1,
           frame: activeTotal - 1,
           snap: "frame",
           duration: 0.76,
           ease: "none",
           onUpdate: () => {
             const idx = Math.min(
-              TOTAL_FRAMES - 1,
               activeTotal - 1,
               Math.max(0, Math.round(frameObj.frame))
             );
@@ -274,8 +267,7 @@ export function CrawlingBabyAndRevealScene() {
       window.removeEventListener("resize", handleResize);
       ctx.revert();
     };
-  }, [reducedMotion]);
-  }, [reducedMotion, isMobile]);
+  }, [reducedMotion, isMobile, renderFrame]);
 
   if (reducedMotion) {
     return (
@@ -295,7 +287,6 @@ export function CrawlingBabyAndRevealScene() {
           <div className="flex flex-col md:flex-row items-center justify-center gap-10">
             <div className="relative w-72 h-48 rounded-3xl overflow-hidden border-4 border-ivory-light shadow-lg">
               <Image
-                src="/Animation/baby-webp/frame_0147.webp"
                 src={
                   isMobile
                     ? "/Animation/mobile-crawl-webp/frame_0155.webp"
@@ -308,7 +299,9 @@ export function CrawlingBabyAndRevealScene() {
             </div>
             <Link
               href="/miniposhan"
-              onClick={() => trackEvent("product_click", { source: "reduced_motion" })}
+              onClick={() =>
+                trackEvent("product_click", { source: "reduced_motion" })
+              }
               className="group transition-transform hover:scale-105"
             >
               <MiniPoshanPackPlaceholder />
@@ -331,8 +324,9 @@ export function CrawlingBabyAndRevealScene() {
 
       {/* Crisp Editorial Heading over the upper sky */}
       <div
-        className={`pointer-events-none absolute top-22 sm:top-24 inset-x-0 z-10 text-center px-4 transition-opacity duration-300 ${isRevealed ? "opacity-0" : "opacity-100"
-          }`}
+        className={`pointer-events-none absolute top-22 sm:top-24 inset-x-0 z-10 text-center px-4 transition-opacity duration-300 ${
+          isRevealed ? "opacity-0" : "opacity-100"
+        }`}
       >
         <p className="font-hand text-2xl sm:text-3xl text-earth">
           Every little step leads to nourishment
@@ -342,7 +336,7 @@ export function CrawlingBabyAndRevealScene() {
         </h3>
       </div>
 
-      {/* Full-Screen 189-Frame PNG Canvas Scrubber */}
+      {/* Full-Screen WebP Canvas Scrubber (mobile portrait / desktop landscape) */}
       <canvas
         ref={canvasRef}
         className="w-full h-full block"
@@ -359,8 +353,9 @@ export function CrawlingBabyAndRevealScene() {
 
       {/* Center-Stage MiniPoshan Reveal */}
       <div
-        className={`absolute inset-0 z-20 flex flex-col items-center justify-center px-4 pt-16 ${isRevealed ? "pointer-events-auto" : "pointer-events-none"
-          }`}
+        className={`absolute inset-0 z-20 flex flex-col items-center justify-center px-4 pt-16 ${
+          isRevealed ? "pointer-events-auto" : "pointer-events-none"
+        }`}
       >
         <div
           ref={revealHeadingRef}
