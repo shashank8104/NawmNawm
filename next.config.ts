@@ -40,10 +40,6 @@ const securityHeaders = [
     key: "X-DNS-Prefetch-Control",
     value: "off",
   },
-  {
-    key: "X-Robots-Tag",
-    value: "noindex, nofollow, noarchive",
-  },
 ];
 
 const nextConfig: NextConfig = {

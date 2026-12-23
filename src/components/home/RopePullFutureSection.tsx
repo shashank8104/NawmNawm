@@ -8,6 +8,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { X, Sparkles } from "lucide-react";
@@ -489,6 +490,12 @@ export function RopePullFutureSection() {
             </p>
 
             <div className="pt-2 flex flex-wrap gap-3">
+              <Link
+                href="/contact"
+                className="rounded-full bg-dark-brown px-5 py-2.5 text-xs sm:text-sm font-medium text-ivory hover:bg-earth transition-colors"
+              >
+                Share Feedback With Us
+              </Link>
               <button
                 type="button"
                 onClick={() => setSelectedCategory(null)}

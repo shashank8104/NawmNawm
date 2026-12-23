@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { Playfair_Display, DM_Sans, Caveat } from "next/font/google";
 import "./globals.css";
+import { Navbar } from "@/components/layout/Navbar";
+import { Footer } from "@/components/layout/Footer";
+import { SmoothScrollProvider } from "@/components/providers/SmoothScrollProvider";
 
 const playfair = Playfair_Display({
   subsets: ["latin"],
@@ -23,32 +26,51 @@ const caveat = Caveat({
   weight: ["400", "600", "700"],
 });
 
-const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://nawmnawmfoods.com";
 
 export const metadata: Metadata = {
-  ...(configuredSiteUrl ? { metadataBase: new URL(configuredSiteUrl) } : {}),
-  title: "NawmNawm Foods | Coming Soon",
-  description: "NawmNawm Foods — Website coming soon.",
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: "NawmNawm Foods | Thoughtful Beginnings for Little Tummies",
+    template: "%s | NawmNawm Foods",
+  },
+  description:
+    "Discover NawmNawm Foods, a mother-inspired food brand introducing MiniPoshan. Explore our story, food philosophy and thoughtful approach to product development.",
+  keywords: [
+    "NawmNawm Foods",
+    "MiniPoshan",
+    "mother-inspired food",
+    "traditional family recipes",
+    "cereal concepts",
+    "transparent food brand",
+  ],
   openGraph: {
     type: "website",
-    title: "NawmNawm Foods | Coming Soon",
-    description: "NawmNawm Foods — Website coming soon.",
+    locale: "en_IN",
+    url: siteUrl,
     siteName: "NawmNawm Foods",
+    title: "NawmNawm Foods | Thoughtful Beginnings for Little Tummies",
+    description:
+      "From a Mom's Heart to Your Child's Bowl. A mother-inspired food company introducing MiniPoshan.",
+    images: [
+      {
+        url: "/images/mother-baby/hero-mother-baby.jpg",
+        width: 1200,
+        height: 630,
+        alt: "NawmNawm Foods — Mother and baby in warm sunlit home",
+      },
+    ],
   },
   twitter: {
-    card: "summary",
-    title: "NawmNawm Foods | Coming Soon",
-    description: "NawmNawm Foods — Website coming soon.",
+    card: "summary_large_image",
+    title: "NawmNawm Foods | Thoughtful Beginnings for Little Tummies",
+    description:
+      "From a Mom's Heart to Your Child's Bowl. Introducing MiniPoshan.",
+    images: ["/images/mother-baby/hero-mother-baby.jpg"],
   },
   robots: {
-    index: false,
-    follow: false,
-    nocache: true,
-    googleBot: {
-      index: false,
-      follow: false,
-      noimageindex: true,
-    },
+    index: true,
+    follow: true,
   },
 };
 
@@ -57,15 +79,41 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const organizationJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "NawmNawm Foods",
+    url: siteUrl,
+    slogan: "From a Mom's Heart to Your Child's Bowl.",
+    description:
+      "A mother-inspired food company built around family food traditions, thoughtful nourishment, transparency and convenience for modern parents.",
+  };
+
   return (
     <html
       lang="en"
       className={`${playfair.variable} ${dmSans.variable} ${caveat.variable}`}
     >
       <body className="min-h-screen flex flex-col bg-ivory text-dark-brown antialiased selection:bg-sage selection:text-dark-brown">
-        <main id="main-content" className="flex-1 flex flex-col">
-          {children}
-        </main>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(organizationJsonLd).replace(/</g, "\\u003c"),
+          }}
+        />
+        <SmoothScrollProvider>
+          <a
+            href="#main-content"
+            className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[100] focus:px-4 focus:py-2 focus:bg-dark-brown focus:text-ivory focus:rounded-full focus:text-sm"
+          >
+            Skip to main content
+          </a>
+          <Navbar />
+          <main id="main-content" className="flex-1">
+            {children}
+          </main>
+          <Footer />
+        </SmoothScrollProvider>
       </body>
     </html>
   );
